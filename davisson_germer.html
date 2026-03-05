@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>デヴィソン・ガーマーの実験シミュレーション (修正版)</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --panel-bg: #1e1e2f;
+            --primary: #00e5ff;
+            --primary-dim: rgba(0, 229, 255, 0.2);
+            --text-main: #ffffff;
+            --text-sub: #a0a0b0;
+            --sim-bg: #0a0a10;
+            --accent-atom: #ff3366;
+            --accent-detector: #ffd700;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* 左側（シミュレーションとグラフ） */
+        #left-pane {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 16px;
+            box-sizing: border-box;
+            gap: 16px;
+            min-width: 0; /* Flexboxの縮小バグ防止 */
+        }
+
+        .canvas-container {
+            background-color: var(--panel-bg);
+            border-radius: 12px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+            position: relative; /* 子要素(canvas)の絶対配置の基準 */
+            border: 1px solid #333;
+            width: 100%;
+        }
+
+        #sim-container {
+            flex: 2;
+            background-color: var(--sim-bg);
+            background-image: 
+                linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+            background-size: 30px 30px;
+        }
+
+        #graph-container {
+            flex: 1;
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* 右側（コントロールパネル） */
+        #right-pane {
+            width: 340px;
+            background-color: var(--panel-bg);
+            padding: 24px;
+            box-sizing: border-box;
+            box-shadow: -4px 0 20px rgba(0,0,0,0.4);
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            overflow-y: auto;
+            border-left: 1px solid #333;
+        }
+
+        h1 {
+            font-size: 1.2rem;
+            margin: 0;
+            color: var(--primary);
+            line-height: 1.4;
+            text-shadow: 0 0 10px var(--primary-dim);
+        }
+
+        .control-group {
+            background: rgba(255, 255, 255, 0.05);
+            padding: 16px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .control-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            font-weight: bold;
+            font-size: 0.95rem;
+        }
+
+        .value-display {
+            color: var(--primary);
+            font-family: monospace;
+            font-size: 1.2rem;
+            text-shadow: 0 0 5px var(--primary-dim);
+        }
+
+        input[type="range"] {
+            width: 100%;
+            cursor: pointer;
+            accent-color: var(--primary);
+            height: 6px;
+            background: #333;
+            border-radius: 3px;
+            outline: none;
+        }
+
+        .description {
+            font-size: 0.8rem;
+            color: var(--text-sub);
+            margin-top: 8px;
+            line-height: 1.4;
+        }
+
+        .info-box {
+            background: rgba(0, 229, 255, 0.1);
+            border-left: 4px solid var(--primary);
+            padding: 12px;
+            border-radius: 4px;
+            font-size: 0.9rem;
+            line-height: 1.5;
+        }
+
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            font-size: 0.9rem;
+            font-weight: bold;
+        }
+        .checkbox-label input {
+            margin-right: 8px;
+            width: 16px;
+            height: 16px;
+            cursor: pointer;
+            accent-color: var(--primary);
+        }
+
+        .graph-title {
+            position: absolute;
+            top: 10px;
+            left: 15px;
+            font-size: 0.85rem;
+            color: var(--text-sub);
+            pointer-events: none;
+            z-index: 5;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="left-pane">
+        <div id="sim-container" class="canvas-container">
+            <canvas id="simCanvas"></canvas>
+        </div>
+        <div id="graph-container" class="canvas-container">
+            <div class="graph-title">散乱電子の強度分布</div>
+            <canvas id="graphCanvas"></canvas>
+        </div>
+    </div>
+
+    <div id="right-pane">
+        <h1>デヴィソン・ガーマーの実験<br>シミュレーション</h1>
+        
+        <div class="info-box">
+            <div id="lambda-display" style="font-weight: bold; color: #fff;">波長 λ = 0.167 nm</div>
+            <div style="font-size: 0.8rem; margin-top: 6px; color: var(--text-sub);">
+                原子間隔 d = 0.215 nm (Ni結晶)<br>
+                強め合う条件: d sinθ = λ
+            </div>
+        </div>
+
+        <div class="control-group">
+            <div class="control-header">
+                <span>加速電圧 V</span>
+                <span class="value-display" id="volt-val">54 V</span>
+            </div>
+            <input type="range" id="volt-slider" min="30" max="80" step="1" value="54">
+            <div class="description">電圧を上げると波長λが短くなります。</div>
+        </div>
+
+        <div class="control-group">
+            <div class="control-header">
+                <span>観測角 θ</span>
+                <span class="value-display" id="angle-val">50 °</span>
+            </div>
+            <input type="range" id="angle-slider" min="10" max="90" step="1" value="50">
+            <div class="description">ファラデー円筒（検出器）の位置。</div>
+        </div>
+
+        <div class="control-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="wave-check" checked>
+                球面波（物質波）のアニメーション
+            </label>
+        </div>
+        
+        <div class="control-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="path-diff-check">
+                経路差の補助線を表示
+            </label>
+            <div class="description">隣り合う原子からの散乱波の経路差(d sinθ)を図示します。</div>
+        </div>
+    </div>
+
+    <script>
+        // --- 物理定数と状態変数 ---
+        const d_nm = 0.215; // ニッケルの表面原子間隔 (nm)
+        const N_atoms = 9;  // 描画する原子の数
+        let voltage = 54;
+        let theta_deg = 50;
+        let showWaves = true;
+        let showPathDiff = false;
+        let time = 0;
+
+        // --- DOM要素 ---
+        const simContainer = document.getElementById('sim-container');
+        const graphContainer = document.getElementById('graph-container');
+        const simCanvas = document.getElementById('simCanvas');
+        const simCtx = simCanvas.getContext('2d');
+        const graphCanvas = document.getElementById('graphCanvas');
+        const graphCtx = graphCanvas.getContext('2d');
+        
+        const voltSlider = document.getElementById('volt-slider');
+        const angleSlider = document.getElementById('angle-slider');
+        const voltVal = document.getElementById('volt-val');
+        const angleVal = document.getElementById('angle-val');
+        const lambdaDisp = document.getElementById('lambda-display');
+
+        // --- リサイズ処理（安全対策済み） ---
+        function resizeCanvases() {
+            // clientWidth/clientHeight を使い、表示領域を正確に取得
+            simCanvas.width = Math.max(simContainer.clientWidth, 100);
+            simCanvas.height = Math.max(simContainer.clientHeight, 100);
+            
+            graphCanvas.width = Math.max(graphContainer.clientWidth, 100);
+            graphCanvas.height = Math.max(graphContainer.clientHeight, 100);
+        }
+        window.addEventListener('resize', resizeCanvases);
+        resizeCanvases(); // 初期化
+
+        // --- イベントリスナー ---
+        voltSlider.addEventListener('input', (e) => {
+            voltage = parseFloat(e.target.value);
+            voltVal.textContent = voltage + ' V';
+        });
+        angleSlider.addEventListener('input', (e) => {
+            theta_deg = parseFloat(e.target.value);
+            angleVal.textContent = theta_deg + ' °';
+        });
+        document.getElementById('wave-check').addEventListener('change', (e) => { 
+            showWaves = e.target.checked; 
+        });
+        document.getElementById('path-diff-check').addEventListener('change', (e) => { 
+            showPathDiff = e.target.checked; 
+        });
+
+        // --- 物理計算関数 ---
+        function getLambda(v) { return 1.226 / Math.sqrt(v); }
+
+        function getIntensity(angle_rad, lambda) {
+            const delta = 2 * Math.PI * (d_nm * Math.sin(angle_rad)) / lambda;
+            if (Math.abs(Math.sin(delta / 2)) < 1e-5) return Math.pow(N_atoms, 2);
+            return Math.pow(Math.sin(N_atoms * delta / 2) / Math.sin(delta / 2), 2);
+        }
+
+        // --- 描画ユーティリティ ---
+        function drawGlowingLine(ctx, x1, y1, x2, y2, color, width, blur) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.shadowColor = color;
+            ctx.shadowBlur = blur;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // --- 描画ループ ---
+        function update(dt) {
+            time += dt;
+            const lambda = getLambda(voltage);
+            lambdaDisp.textContent = `波長 λ = ${lambda.toFixed(3)} nm`;
+
+            try {
+                drawSim(lambda);
+                drawGraph(lambda);
+            } catch (e) {
+                console.error("描画エラー:", e);
+                // エラー発生時は一度だけコンソールに吐き出し、画面のフリーズを防ぐ
+            }
+        }
+
+        // --- メインシミュレーション画面 ---
+        function drawSim(lambda) {
+            const w = simCanvas.width;
+            const h = simCanvas.height;
+            simCtx.clearRect(0, 0, w, h);
+
+            // 座標系の設定（画面サイズに合わせて柔軟にスケーリング）
+            const cx = w / 2;
+            const cy = h * 0.8; // 結晶の位置を下から20%の高さに
+            const scale = Math.min(w, h) * 0.4; // nm -> px 変換のスケール
+            const d_px = d_nm * scale;
+            const lambda_px = lambda * scale;
+            const theta_rad = theta_deg * Math.PI / 180;
+            
+            // 【修正点】マイナス値にならないよう、Math.maxで安全に軌道半径を設定
+            const R_detector = Math.max(50, Math.min(w * 0.4, cy - 60)); 
+            const gunY = cy - R_detector - 20;
+
+            // 1. 装置のレール描画
+            simCtx.save();
+            simCtx.beginPath();
+            simCtx.arc(cx, cy, R_detector, Math.PI, 0);
+            simCtx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+            simCtx.lineWidth = 2;
+            simCtx.setLineDash([5, 5]);
+            simCtx.stroke();
+            simCtx.restore();
+
+            // 2. 電子銃の描画 (上部)
+            simCtx.save();
+            simCtx.fillStyle = '#2c2c3e';
+            simCtx.strokeStyle = '#555';
+            simCtx.lineWidth = 2;
+            simCtx.fillRect(cx - 25, gunY - 50, 50, 60);
+            simCtx.strokeRect(cx - 25, gunY - 50, 50, 60);
+            
+            simCtx.fillStyle = 'var(--primary)';
+            simCtx.fillRect(cx - 15, gunY - 10, 30, 10); // 加速電極
+            
+            simCtx.fillStyle = '#fff';
+            simCtx.font = '12px sans-serif';
+            simCtx.textAlign = 'center';
+            simCtx.fillText('電子銃', cx, gunY - 55);
+            simCtx.fillStyle = 'var(--primary)';
+            simCtx.fillText(`${voltage}V`, cx, gunY - 25);
+            simCtx.restore();
+
+            // 3. 入射電子ビーム (波面と発光)
+            const beamWidth = Math.max(10, d_px * (N_atoms - 1) * 0.8);
+            drawGlowingLine(simCtx, cx, gunY + 10, cx, cy, 'rgba(0, 229, 255, 0.2)', beamWidth, 15);
+            
+            // 入射波面のアニメーション
+            simCtx.save();
+            simCtx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+            simCtx.lineWidth = 1.5;
+            const incidentSpeed = 80; // アニメーション速度
+            const waveOffset = (time * incidentSpeed) % lambda_px;
+            for (let y = gunY + 10 + waveOffset; y < cy; y += lambda_px) {
+                simCtx.beginPath();
+                simCtx.moveTo(cx - beamWidth/2, y);
+                simCtx.lineTo(cx + beamWidth/2, y);
+                simCtx.stroke();
+            }
+            simCtx.restore();
+
+            // 4. ニッケル結晶（原子列）
+            const atomsX = [];
+            simCtx.save();
+            simCtx.fillStyle = 'rgba(255, 51, 102, 0.1)';
+            simCtx.fillRect(cx - beamWidth/2 - 20, cy, beamWidth + 40, h - cy);
+            simCtx.fillStyle = '#fff';
+            simCtx.font = '12px sans-serif';
+            simCtx.textAlign = 'center';
+            simCtx.fillText('Ni結晶', cx, cy + 30);
+
+            for (let i = 0; i < N_atoms; i++) {
+                const ax = cx + (i - (N_atoms - 1) / 2) * d_px;
+                atomsX.push(ax);
+                
+                // 原子の描画
+                simCtx.fillStyle = 'var(--accent-atom)';
+                simCtx.beginPath();
+                simCtx.arc(ax, cy, 6, 0, 2 * Math.PI);
+                simCtx.fill();
+            }
+            simCtx.restore();
+
+            // 5. 散乱波（球面波）のアニメーション
+            if (showWaves) {
+                simCtx.save();
+                simCtx.strokeStyle = 'rgba(0, 229, 255, 0.2)'; 
+                simCtx.lineWidth = 1.5;
+                // screenモードを削除し、安全な通常描画に変更（パフォーマンス・クラッシュ対策）
+                
+                const phaseOffset = (time * incidentSpeed) % lambda_px;
+                for (let ax of atomsX) {
+                    for (let r = phaseOffset; r < R_detector + 20; r += lambda_px) {
+                        if (r > 5) {
+                            simCtx.beginPath();
+                            simCtx.arc(ax, cy, r, Math.PI, 0);
+                            simCtx.stroke();
+                        }
+                    }
+                }
+                simCtx.restore();
+            }
+
+            // 6. 検出器方向への回折ビーム
+            const detX = cx + R_detector * Math.sin(theta_rad);
+            const detY = cy - R_detector * Math.cos(theta_rad);
+            
+            const maxI = Math.pow(N_atoms, 2);
+            const intensity = getIntensity(theta_rad, lambda);
+            const ratio = intensity / maxI; 
+
+            // ビームの強度表現
+            const scatterBeamWidth = 10 + 20 * ratio;
+            drawGlowingLine(simCtx, cx, cy, detX, detY, `rgba(0, 229, 255, ${0.1 + 0.7 * ratio})`, scatterBeamWidth, 5 + 15*ratio);
+
+            // 特定の角度に進む波面（平面波）
+            simCtx.save();
+            simCtx.strokeStyle = `rgba(255, 255, 255, ${0.2 + 0.8 * ratio})`;
+            simCtx.lineWidth = 2;
+            for(let r = waveOffset; r < R_detector; r += lambda_px) {
+                const wx = cx + r * Math.sin(theta_rad);
+                const wy = cy - r * Math.cos(theta_rad);
+                const dx = Math.cos(theta_rad) * scatterBeamWidth/2;
+                const dy = Math.sin(theta_rad) * scatterBeamWidth/2;
+                simCtx.beginPath();
+                simCtx.moveTo(wx - dx, wy - dy);
+                simCtx.lineTo(wx + dx, wy + dy);
+                simCtx.stroke();
+            }
+            simCtx.restore();
+
+            // 7. 検出器（ファラデー円筒）
+            simCtx.save();
+            simCtx.translate(detX, detY);
+            simCtx.rotate(theta_rad); 
+            
+            simCtx.fillStyle = 'var(--accent-detector)';
+            simCtx.fillRect(-12, -15, 24, 15); 
+            simCtx.fillStyle = '#b8860b';
+            simCtx.beginPath();
+            simCtx.arc(0, 0, 12, 0, Math.PI); 
+            simCtx.fill();
+            simCtx.fillStyle = '#fff';
+            simCtx.font = '10px sans-serif';
+            simCtx.textAlign = 'center';
+            simCtx.fillText('検出器', 0, -20);
+            simCtx.restore();
+
+            // 角度の表示
+            simCtx.save();
+            simCtx.beginPath();
+            simCtx.moveTo(cx, cy);
+            simCtx.lineTo(cx, cy - R_detector);
+            simCtx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+            simCtx.stroke();
+            
+            simCtx.beginPath();
+            simCtx.arc(cx, cy, 40, -Math.PI/2, -Math.PI/2 + theta_rad);
+            simCtx.stroke();
+            
+            simCtx.fillStyle = '#fff';
+            simCtx.font = '12px sans-serif';
+            const lblX = cx + 50 * Math.sin(theta_rad/2);
+            const lblY = cy - 50 * Math.cos(theta_rad/2);
+            simCtx.fillText(`θ=${theta_deg}°`, lblX, lblY);
+            simCtx.restore();
+
+            // 8. 経路差の可視化
+            if (showPathDiff) {
+                simCtx.save();
+                const i1 = Math.floor(N_atoms / 2);
+                const i2 = i1 + 1;
+                const x1 = atomsX[i1]; 
+                const x2 = atomsX[i2]; 
+                
+                const px = x1 + d_px * Math.pow(Math.sin(theta_rad), 2);
+                const py = cy - d_px * Math.sin(theta_rad) * Math.cos(theta_rad);
+                
+                simCtx.beginPath();
+                simCtx.moveTo(x2, cy);
+                simCtx.lineTo(x1, cy);
+                simCtx.lineTo(px, py);
+                simCtx.closePath();
+                simCtx.fillStyle = 'rgba(255, 215, 0, 0.15)';
+                simCtx.fill();
+                simCtx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+                simCtx.setLineDash([2, 2]);
+                simCtx.stroke();
+                
+                // 経路差の強調
+                simCtx.setLineDash([]);
+                simCtx.strokeStyle = '#ff3366';
+                simCtx.lineWidth = 2;
+                simCtx.beginPath();
+                simCtx.moveTo(x1, cy);
+                simCtx.lineTo(px, py);
+                simCtx.stroke();
+                
+                simCtx.fillStyle = '#ff3366';
+                simCtx.font = 'bold 12px sans-serif';
+                simCtx.fillText('d sinθ', x1 - 20, cy - 10);
+                simCtx.restore();
+            }
+        }
+
+        // --- 強度グラフ画面 ---
+        function drawGraph(lambda) {
+            const w = graphCanvas.width;
+            const h = graphCanvas.height;
+            graphCtx.clearRect(0, 0, w, h);
+
+            const paddingL = 40;
+            const paddingR = 20;
+            const paddingT = 30;
+            const paddingB = 25;
+            const graphW = w - paddingL - paddingR;
+            const graphH = h - paddingT - paddingB;
+            
+            // 軸の描画
+            graphCtx.strokeStyle = '#444';
+            graphCtx.lineWidth = 1;
+            graphCtx.beginPath();
+            graphCtx.moveTo(paddingL, paddingT);
+            graphCtx.lineTo(paddingL, h - paddingB);
+            graphCtx.lineTo(w - paddingR, h - paddingB);
+            graphCtx.stroke();
+
+            graphCtx.fillStyle = '#888';
+            graphCtx.font = '10px sans-serif';
+            graphCtx.textAlign = 'center';
+            graphCtx.fillText('θ(°)', w - paddingR + 10, h - paddingB + 10);
+            
+            // グラフ曲線の描画
+            const maxI = Math.pow(N_atoms, 2);
+            graphCtx.beginPath();
+            graphCtx.strokeStyle = 'var(--primary)';
+            graphCtx.lineWidth = 2;
+            
+            for (let deg = 10; deg <= 90; deg++) {
+                const rad = deg * Math.PI / 180;
+                const I = getIntensity(rad, lambda);
+                
+                const x = paddingL + ((deg - 10) / 80) * graphW;
+                const y = (h - paddingB) - (I / maxI) * graphH;
+                
+                if (deg === 10) graphCtx.moveTo(x, y);
+                else graphCtx.lineTo(x, y);
+            }
+            graphCtx.stroke();
+            
+            // グラフを塗りつぶし
+            graphCtx.lineTo(paddingL + graphW, h - paddingB);
+            graphCtx.lineTo(paddingL, h - paddingB);
+            graphCtx.fillStyle = 'rgba(0, 229, 255, 0.1)';
+            graphCtx.fill();
+
+            // 現在の角度マーカー
+            const currX = paddingL + ((theta_deg - 10) / 80) * graphW;
+            const currI = getIntensity(theta_deg * Math.PI / 180, lambda);
+            const currY = (h - paddingB) - (currI / maxI) * graphH;
+
+            graphCtx.beginPath();
+            graphCtx.moveTo(currX, h - paddingB);
+            graphCtx.lineTo(currX, currY);
+            graphCtx.strokeStyle = 'var(--accent-atom)';
+            graphCtx.setLineDash([4, 4]);
+            graphCtx.stroke();
+            graphCtx.setLineDash([]);
+
+            graphCtx.beginPath();
+            graphCtx.arc(currX, currY, 5, 0, 2 * Math.PI);
+            graphCtx.fillStyle = 'var(--accent-atom)';
+            graphCtx.fill();
+            
+            // 目盛り
+            graphCtx.fillStyle = '#aaa';
+            graphCtx.textAlign = 'center';
+            for(let d=10; d<=90; d+=20) {
+                const x = paddingL + ((d - 10) / 80) * graphW;
+                graphCtx.fillText(d, x, h - paddingB + 15);
+            }
+        }
+
+        // --- メインループ ---
+        let lastTime = performance.now();
+        function loop(timestamp) {
+            const dt = (timestamp - lastTime) / 1000;
+            lastTime = timestamp;
+            update(dt);
+            requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+
+    </script>
+</body>
+</html>
